@@ -15,3 +15,4 @@ Unlike the previous chapters, nothing is imposed by hand: the two boundaries
    :maxdepth: 2
 
    finite_differences
+   pinn

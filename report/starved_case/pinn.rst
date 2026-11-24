@@ -1,0 +1,137 @@
+.. _sec-pinn-starved:
+
+PINN: pressure and void fraction as two outputs
+===============================================
+
+The approach
+------------
+
+We follow :cite:t:`cheng2023hlnets` (section 2.3.3). The network has **two
+outputs**, the pressure :math:`P` and the void fraction :math:`\theta`. The
+loss contains the conservative Reynolds equation :eq:`eq-reynolds-theta` and
+the Fischer-Burmeister function :eq:`eq-fischer-burmeister`:
+
+.. math::
+
+   \mathcal{L} = \frac{1}{N} \sum_i r(X_i)^2
+   + \lambda_{FB} \frac{1}{N} \sum_i \varphi(X_i)^2
+   + \lambda_{in} \left( \theta(X_{in}) - \theta_{in} \right)^2 .
+
+Conditions built into the network
+---------------------------------
+
+Some conditions are not left to the loss: the network output is shaped so that
+they always hold.
+
+- :math:`P = (X - X_{in})^2 (X_{out} - X) \cdot \mathrm{softplus}(N_P)^2`.
+  The pressure is never negative, it is zero at both ends, and its slope is
+  zero at the inlet.
+- :math:`\theta = \mathrm{sigmoid}(N_\theta)`, so :math:`0 \leq \theta \leq 1`.
+
+.. literalinclude:: /../src/pinn/reynolds_1d_starved.py
+   :pyobject: PressureAndVoidFractionNetwork
+
+Multiplying the network output by a function that is zero on the boundary is
+the "distance function" method of :cite:t:`sukumar2021exact`, also used by
+:cite:t:`cheng2023hlnets`.
+
+**Why a class here.** Until now, the networks were a plain chain of layers
+(``nn.Sequential``). This one needs extra steps that a chain cannot do: scale
+:math:`X` before the first layer, split the output in two, and multiply the
+pressure by the distance function, which needs :math:`X` again at the end. In
+PyTorch, the standard way to write such a custom network is a small class that
+inherits from ``nn.Module``: the layers are created in ``__init__``, and
+``forward`` says how :math:`X` becomes :math:`(P, \theta)`
+:cite:p:`pytorch_module,pytorch_build_model_tutorial`. Calling ``network(X)``
+then runs ``forward``, so the built-in conditions can never be forgotten.
+
+What we learned on the way
+--------------------------
+
+Applied as published, the method did not work on our case. Each fix below
+answers one way the network found to "cheat":
+
+- **The oil left backwards through the inlet.** :math:`P = 0` and
+  :math:`\theta = \theta_{in}` at the inlet do not fix the flow rate. A tiny
+  pressure slope, multiplied by the large :math:`H^3` at the inlet, lets part
+  of the oil flow back out. Upstream of the meniscus there is no pressure at
+  all, so we also impose :math:`\mathrm{d}P/\mathrm{d}X = 0` at the inlet: this
+  is the square in :math:`(X - X_{in})^2`.
+- **The pressure output "died".** With :math:`\mathrm{ReLU}^2`, as in the
+  paper, the output often starts negative everywhere and then gets no
+  gradient: :math:`P` stays zero forever. :math:`\mathrm{softplus}^2` is never
+  exactly flat, so this cannot happen. The price: :math:`P` is never exactly
+  zero, only very small, in the cavitated zones.
+- **No scaling of the residual.** Dividing the residual by :math:`H^3`, as in
+  the flooded case, makes errors near the inlet almost free, and the oil then
+  disappears there.
+- **A warm start.** As for the finite differences, the first guess matters.
+  Before training, we fit :math:`\theta` to the oil simply carried along,
+  :math:`\theta_0 = \max(1 - H_{\text{oil}}/H, 0)`, and :math:`P` to zero. No
+  reference solution is used.
+
+Training is slow: we use Adam with three decreasing learning rates, as in
+:cite:t:`cheng2023hlnets`.
+
+Results
+-------
+
+The figure compares the analytical solution, the finite differences and the
+PINN trained with three different seeds (the seed only changes the random
+starting weights).
+
+.. plot:: ../figures/starved_pinn_vs_fd.py
+
+The PINN finds the right shape: the pressure peak, the jump of
+:math:`\theta` at the meniscus and the cavitated zones. But it is much less
+accurate than the finite differences: the peak is too high, and the pressure
+does not drop to zero sharply at :math:`X_a` and :math:`X_b`. The error on the
+load (in the title of the figure) is much larger than for the finite
+differences, and it changes from one seed to another.
+One run takes minutes, against a fraction of a second for the finite
+differences.
+
+Why it is so hard
+-----------------
+
+A PINN does not solve the equations directly. It lowers a loss, step by step,
+and stops in whatever valley it falls into. Here, there are many **cheap wrong
+valleys**: states that break the physics a little bit everywhere, and so cost
+almost nothing in the loss.
+
+- **Oil can leak.** Losing a little oil at each point costs very little, while
+  building the right pressure peak needs the whole network to change at once.
+- **The solution has a jump.** :math:`\theta` jumps at the meniscus. A network
+  made of smooth :math:`\tanh` functions can only approach a jump with a steep
+  slope, and the error gathers there.
+- **The terms compete.** The Reynolds equation, the Fischer-Burmeister
+  condition and the inlet condition are added in one loss. Their weights change
+  the result, and no choice works for every seed.
+
+The finite differences do not have these problems: Newton's method solves the
+discrete equations exactly, oil is conserved by construction, and the grid
+handles the jump between two points.
+
+Is Biboulet's technique better here?
+------------------------------------
+
+We tried Biboulet's combined unknown (:ref:`sec-fd-starved`) inside a PINN: a
+network with a **single output** :math:`u`, with :math:`P = \max(u, 0)` and
+:math:`\theta = \max(-u, 0)`. Complementarity then holds automatically and the
+Fischer-Burmeister term disappears.
+
+In a first quick test, it did worse: the pressure stayed zero everywhere. The
+reason is simple. Where :math:`u < 0`, :math:`P = \max(u, 0)` is flat, so the
+loss gives the network no hint that it should create pressure there. The trick
+is excellent for Newton's method, which handles the switch between :math:`P`
+and :math:`\theta` exactly. With gradient descent, it removes the gradient
+exactly where it is needed.
+
+Conclusion
+----------
+
+For this 1D problem, where the equation and the oil supply are known, the PINN
+is far behind the finite differences, and making it better would cost a lot of
+tuning for little gain. The next chapter (:ref:`sec-discussion`) explains
+where the time goes, and why we do not expect 2D or time-dependent problems to
+change this conclusion.

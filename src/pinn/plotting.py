@@ -106,3 +106,73 @@ def plot_pinn_vs_fd_pressure(X, P_fd, P_pinn, title: str, subtitle: str) -> plt.
 
     figure.tight_layout()
     return figure
+
+
+def plot_starved_comparison(
+    X, P_exact, theta_exact, P_fd, theta_fd, pinn_results, seeds, title: str
+) -> plt.Figure:
+    """Starved case. Top: pressure. Bottom: void fraction.
+    Analytical (solid), FD (dashed), PINN for each seed (thin lines).
+
+    X and all fields: numpy arrays of shape (n,). pinn_results: list of (P, θ), one per seed.
+    """
+    figure, (axes_P, axes_theta) = plt.subplots(2, 1, figsize=(7, 6.5), sharex=True)
+    pinn_styles = ["-", "--", ":"]
+
+    for axes, exact, fd, index, label in (
+        (axes_P, P_exact, P_fd, 0, "P"),
+        (axes_theta, theta_exact, theta_fd, 1, "θ (void fraction)"),
+    ):
+        axes.plot(X, exact, color=COLOR_EXACT, linewidth=3, alpha=0.5, label="analytical")
+        axes.plot(X, fd, color=COLOR_TEXT_SECONDARY, linewidth=1.5, linestyle="--", label="FD")
+        for (fields, seed, style) in zip(pinn_results, seeds, pinn_styles):
+            axes.plot(X, fields[index], color=COLOR_NETWORK, linewidth=1.2, linestyle=style,
+                      label=f"PINN, seed {seed}")
+        axes.set_ylabel(label)
+        style_axes(axes)
+
+    axes_P.set_title(title, loc="left")
+    axes_P.legend(frameon=False, fontsize="small")
+    axes_theta.set_xlabel("X")
+    figure.tight_layout()
+    return figure
+
+
+def plot_timing(fd_solve: float, epoch_total: float, pinn_training: float, n_epochs: int,
+                epoch_forward: float, epoch_derivatives: float,
+                epoch_backward_and_step: float) -> plt.Figure:
+    """Left: FD solve vs PINN (one epoch, full training), log scale.
+    Right: what one PINN epoch is made of. All times in seconds."""
+    figure, (axes_total, axes_epoch) = plt.subplots(1, 2, figsize=(9, 3.6),
+                                                    gridspec_kw={"width_ratios": [1.2, 1]})
+
+    labels = ["FD: full solve", "PINN: one epoch", f"PINN: full training\n({n_epochs} epochs)"]
+    values = [fd_solve, epoch_total, pinn_training]
+    colors = [COLOR_EXACT, COLOR_NETWORK, COLOR_NETWORK]
+    bars = axes_total.barh(labels, values, color=colors)
+    axes_total.set_xscale("log")
+    axes_total.invert_yaxis()
+    axes_total.bar_label(bars, labels=[_format_seconds(v) for v in values], padding=4,
+                         color=COLOR_TEXT_SECONDARY)
+    axes_total.set_xlim(right=max(values) * 30)
+    axes_total.set_xlabel("time (s, log scale)")
+    axes_total.set_title("Time to get the solution", loc="left")
+    style_axes(axes_total)
+
+    parts = ["forward pass", "autograd\nderivatives", "backward pass\n+ Adam step"]
+    shares = [epoch_forward, epoch_derivatives, epoch_backward_and_step]
+    bars = axes_epoch.barh(parts, [1e3 * s for s in shares], color=COLOR_NETWORK)
+    axes_epoch.invert_yaxis()
+    axes_epoch.bar_label(bars, labels=[f"{100 * s / epoch_total:.0f} %" for s in shares],
+                         padding=4, color=COLOR_TEXT_SECONDARY)
+    axes_epoch.set_xlim(right=1.3e3 * max(shares))
+    axes_epoch.set_xlabel("time per epoch (ms)")
+    axes_epoch.set_title("Inside one PINN epoch", loc="left")
+    style_axes(axes_epoch)
+
+    figure.tight_layout()
+    return figure
+
+
+def _format_seconds(seconds: float) -> str:
+    return f"{1e3 * seconds:.1f} ms" if seconds < 1.0 else f"{seconds:.0f} s"

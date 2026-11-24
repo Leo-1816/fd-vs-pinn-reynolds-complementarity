@@ -83,4 +83,5 @@ The steps
    reynolds_sans_cavitation/index
    cas_noye/index
    starved_case/index
+   discussion/index
    bibliographie

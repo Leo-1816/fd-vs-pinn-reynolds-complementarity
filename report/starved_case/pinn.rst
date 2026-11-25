@@ -23,7 +23,9 @@ Conditions built into the network
 Some conditions are not left to the loss: the network output is shaped so that
 they always hold.
 
-- :math:`P = (X - X_{in})^2 (X_{out} - X) \cdot \mathrm{softplus}(N_P)^2`.
+- :math:`P = (1 + s)^2 (1 - s) \cdot \mathrm{softplus}(N_P)^2`, where
+  :math:`s` is :math:`X` scaled to :math:`[-1, 1]` (:math:`s = -1` at the inlet,
+  :math:`s = 1` at the outlet).
   The pressure is never negative, it is zero at both ends, and its slope is
   zero at the inlet.
 - :math:`\theta = \mathrm{sigmoid}(N_\theta)`, so :math:`0 \leq \theta \leq 1`.
@@ -56,12 +58,14 @@ answers one way the network found to "cheat":
   pressure slope, multiplied by the large :math:`H^3` at the inlet, lets part
   of the oil flow back out. Upstream of the meniscus there is no pressure at
   all, so we also impose :math:`\mathrm{d}P/\mathrm{d}X = 0` at the inlet: this
-  is the square in :math:`(X - X_{in})^2`.
+  is the square in :math:`(1 + s)^2`.
 - **The pressure output "died".** With :math:`\mathrm{ReLU}^2`, as in the
   paper, the output often starts negative everywhere and then gets no
   gradient: :math:`P` stays zero forever. :math:`\mathrm{softplus}^2` is never
-  exactly flat, so this cannot happen. The price: :math:`P` is never exactly
-  zero, only very small, in the cavitated zones.
+  exactly flat, so a gradient always remains. But it becomes very small when
+  :math:`N_P` is very negative, so training can still get stuck near
+  :math:`P = 0`. The price: :math:`P` is never exactly zero, only very small,
+  in the cavitated zones.
 - **No scaling of the residual.** Dividing the residual by :math:`H^3`, as in
   the flooded case, makes errors near the inlet almost free, and the oil then
   disappears there.

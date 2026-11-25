@@ -9,7 +9,7 @@ contains the conservative Reynolds equation and the Fischer-Burmeister function:
     loss = mean(r²) + FB_WEIGHT mean(φ²) + INLET_WEIGHT (θ(X_IN) − θ_in)²
 
 Conditions built into the network (so they hold exactly, no loss term):
-    P = (X − X_IN)² (X_OUT − X) · softplus(N_P)²
+    P = (1 + s)² (1 − s) · softplus(N_P)²,  with s = X scaled to [−1, 1]
         → P ≥ 0 everywhere, P = 0 at both ends, AND dP/dX = 0 at the inlet
     θ = sigmoid(N_θ)
         → 0 ≤ θ ≤ 1
@@ -18,7 +18,7 @@ What a quick prototype taught us (H_oil = 1.1 on [−5, 2], seed 0):
 - dP/dX = 0 at the inlet is ESSENTIAL. With only P = 0 there, the network lets
   part of the oil leave backwards through the inlet: a tiny pressure gradient
   (≈ 5e-5) times H³ ≈ 2500 is enough. Upstream of the meniscus there is no
-  pressure at all, so dP/dX = 0 is the right physics. The square (X − X_IN)²
+  pressure at all, so dP/dX = 0 is the right physics. The square (1 + s)²
   imposes it.
 - softplus² instead of ReLU² (HL-nets): with ReLU², the P output often starts
   negative everywhere, gets no gradient ("dead"), and P stays 0 forever.
@@ -164,8 +164,6 @@ def train(network: nn.Module, X: SamplePoints, n_epochs_per_rate: int = 20000) -
     """Minimises pinn_loss with Adam, n_epochs_per_rate epochs for each learning
     rate of LEARNING_RATES. Returns the loss history.
 
-    Hint: create the optimizer once, then for each learning rate set
-    `for group in optimizer.param_groups: group["lr"] = rate` and run the usual loop.
     """
     loss_history = []
     optimizer = torch.optim.Adam(network.parameters(), lr=LEARNING_RATES[0])

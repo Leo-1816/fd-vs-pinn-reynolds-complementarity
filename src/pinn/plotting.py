@@ -2,12 +2,15 @@
 show the figure with plt.show() (no image file is saved)."""
 
 import matplotlib.pyplot as plt
+import numpy as np
 import torch
 from torch import nn
 
 # Validated categorical palette (slots 1 and 2), axes and grid in neutral grey.
 COLOR_EXACT = "#2a78d6"
 COLOR_NETWORK = "#eb6834"
+COLOR_THIRD = "#00b894"          # categorical slot 3 (aqua), used when 3 series are needed
+SEED_COLORS = [COLOR_EXACT, COLOR_NETWORK, COLOR_THIRD]
 COLOR_TEXT_SECONDARY = "#5f5e5a"
 COLOR_GRID = "#e4e3dd"
 
@@ -134,6 +137,26 @@ def plot_starved_comparison(
     axes_P.set_title(title, loc="left")
     axes_P.legend(frameon=False, fontsize="small")
     axes_theta.set_xlabel("X")
+    figure.tight_layout()
+    return figure
+
+
+def plot_loss_vs_epochs(loss_histories, seeds, title: str) -> plt.Figure:
+    """Loss at each epoch vs epoch (log scale), one colour per seed.
+
+    loss_histories: array of shape (n_seeds, n_epochs).
+    """
+    figure, axes = plt.subplots(figsize=(7, 4))
+    for loss, seed, color in zip(loss_histories, seeds, SEED_COLORS):
+        epochs = np.arange(1, len(loss) + 1)
+        axes.plot(epochs, loss, color=color, linewidth=0.8, label=f"seed {seed}")
+    axes.set_yscale("log")
+    axes.set_xlim(0, loss_histories.shape[1])
+    axes.set_xlabel("epoch (after the warm start)")
+    axes.set_ylabel("loss")
+    axes.set_title(title, loc="left")
+    axes.legend(frameon=False, fontsize="small")
+    style_axes(axes)
     figure.tight_layout()
     return figure
 

@@ -64,5 +64,5 @@ def measure(repeats: int = 200) -> TimingResult:
         epoch_derivatives=residuals - forward,
         epoch_backward_and_step=total - loss,
         epoch_total=total,
-        n_epochs=len(pinn.LEARNING_RATES) * 20000,
+        n_epochs=pinn.N_EPOCHS,
     )

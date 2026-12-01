@@ -29,9 +29,13 @@ What a quick prototype taught us (H_oil = 1.1 on [−5, 2], seed 0):
   no reference solution.
 - Training is slow: with 3 × 5000 epochs P stays ≈ 0; with 3 × 20000 epochs the
   error on P is about 6e-3 (P max ≈ 0.056) and the error on W about 13 %.
+  (Those runs used 3 learning rates, 1e-3 then 1e-4 then 1e-5, as in HL-nets.
+  Now one fixed rate, LEARNING_RATE, for N_EPOCHS epochs, keeping the best weights.)
 """
 
+import copy
 import multiprocessing
+from dataclasses import dataclass
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor
 
@@ -46,7 +50,8 @@ SEED = 0
 FB_WEIGHT = 1.0
 INLET_WEIGHT = 10.0
 SQRT_EPSILON = 1e-20
-LEARNING_RATES = (1e-3, 1e-4, 1e-5)   # decreasing learning rates, as in HL-nets
+LEARNING_RATE = 1e-3
+N_EPOCHS = 25000   # past the loss drop for seeds 0-2 (figure loss vs epochs), with a margin
 # Saved PINN results (3 seeds), made by experiments/run_starved_pinn_seeds.py
 SAVED_RESULTS = Path(__file__).resolve().parents[2] / "results" / "starved_pinn_seeds.npz"
 
@@ -160,29 +165,47 @@ def warm_start(network: nn.Module, X: SamplePoints, n_epochs: int = 2000) -> Non
 # ---------------------------------------------------------------------------
 # 6. The training loop
 # ---------------------------------------------------------------------------
-def train(network: nn.Module, X: SamplePoints, n_epochs_per_rate: int = 20000) -> list[float]:
-    """Minimises pinn_loss with Adam, n_epochs_per_rate epochs for each learning
-    rate of LEARNING_RATES. Returns the loss history.
+def train(network: nn.Module, X: SamplePoints, n_epochs: int = N_EPOCHS) -> list[float]:
+    """Minimises pinn_loss with Adam at the fixed rate LEARNING_RATE, for
+    n_epochs epochs. Prints the loss every 5000 epochs. Returns the loss history.
 
+    At the end, the network gets back the weights with the LOWEST loss seen during
+    training, not the last ones: with a fixed rate, Adam makes the loss jump up now
+    and then, and the last epoch could be one of these jumps.
     """
     loss_history = []
-    optimizer = torch.optim.Adam(network.parameters(), lr=LEARNING_RATES[0])
-    for rate in LEARNING_RATES:
-        for group in optimizer.param_groups:
-            group["lr"] = rate
-        for epoch in range(n_epochs_per_rate):
-            optimizer.zero_grad()
-            loss = pinn_loss(network, X)
-            loss.backward()
-            optimizer.step()
-            loss_history.append(loss.item())
+    optimizer = torch.optim.Adam(network.parameters(), lr=LEARNING_RATE)
+    best_loss = float("inf")
+    best_weights = copy.deepcopy(network.state_dict())
+    for epoch in range(1, n_epochs + 1):
+        optimizer.zero_grad()
+        loss = pinn_loss(network, X)
+        loss.backward()
+        # This loss belongs to the weights BEFORE the step: save them now if they are the best.
+        if loss.item() < best_loss:
+            best_loss = loss.item()
+            best_weights = copy.deepcopy(network.state_dict())
+        optimizer.step()
+        loss_history.append(loss.item())
+        if epoch % 5000 == 0:
+            print(f"Epoch {epoch}, loss = {loss.item():.3e}, best so far = {best_loss:.3e}")
+    network.load_state_dict(best_weights)
     return loss_history
 
 
 # ---------------------------------------------------------------------------
 # 7. The check
 # ---------------------------------------------------------------------------
-def solve_for_seed(seed: int, X_grid: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+@dataclass
+class SeedResult:
+    """Result of one training run: P and θ on the output grid (numpy, shape (n,)),
+    and the loss after each training epoch (shape (N_EPOCHS,), warm start not included)."""
+    P: np.ndarray
+    theta: np.ndarray
+    loss_history: np.ndarray
+
+
+def solve_for_seed(seed: int, X_grid: np.ndarray) -> SeedResult:
     """Warm start + training with one seed, then P and θ on X_grid (numpy).
 
     One CPU thread per run, so that several seeds can run side by side.
@@ -192,13 +215,14 @@ def solve_for_seed(seed: int, X_grid: np.ndarray) -> tuple[np.ndarray, np.ndarra
     network = PressureAndVoidFractionNetwork()
     X_collocation = make_sample_points(n_points=400)
     warm_start(network, X_collocation)
-    train(network, X_collocation)
+    loss_history = train(network, X_collocation)
     with torch.no_grad():
         P, theta = network(torch.as_tensor(X_grid, dtype=DTYPE).reshape(-1, 1))
-    return P.numpy().ravel(), theta.numpy().ravel()
+    return SeedResult(P=P.numpy().ravel(), theta=theta.numpy().ravel(),
+                      loss_history=np.array(loss_history))
 
 
-def solve_for_seeds(seeds: list[int], X_grid: np.ndarray) -> list[tuple[np.ndarray, np.ndarray]]:
+def solve_for_seeds(seeds: list[int], X_grid: np.ndarray) -> list[SeedResult]:
     """solve_for_seed for each seed, in parallel processes (one per seed).
 
     "spawn": each child process starts a fresh Python. ("fork" crashes when

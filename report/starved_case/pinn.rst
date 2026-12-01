@@ -74,8 +74,7 @@ answers one way the network found to "cheat":
   :math:`\theta_0 = \max(1 - H_{\text{oil}}/H, 0)`, and :math:`P` to zero. No
   reference solution is used.
 
-Training is slow: we use Adam with three decreasing learning rates, as in
-:cite:t:`cheng2023hlnets`.
+Training is slow: we use Adam with one fixed learning rate.
 
 Results
 -------
@@ -94,6 +93,41 @@ load (in the title of the figure) is much larger than for the finite
 differences, and it changes from one seed to another.
 One run takes minutes, against a fraction of a second for the finite
 differences.
+
+How many epochs are needed?
+---------------------------
+
+One epoch is one step of Adam on all the collocation points. To choose how
+many epochs to run, we look at the loss during training, for the same three
+seeds. The figure shows the loss at each epoch after the warm start. Adam
+makes the loss jump up now and then for a few epochs: these are the spikes.
+
+.. plot:: ../figures/starved_pinn_loss_vs_epochs.py
+
+**Why the loss jumps up.** Adam divides each gradient by a running average of
+its size. So even near the minimum, where the gradient is tiny, each weight
+still moves by about one learning rate per epoch. The valley of our loss is very
+narrow, so such a step can jump across it, and the loss goes up. The large
+gradient this creates makes Adam's steps smaller, and the loss comes back down
+within a few epochs. A smaller learning rate at the end of training would
+avoid most of these jumps. To make sure the final network is not taken during a
+jump, training keeps the weights with the lowest loss seen so far, not the
+last ones.
+
+The curves have three phases:
+
+- **A plateau.** The loss first stays almost flat. The network is still close
+  to its warm start: no pressure, oil simply carried along. This is one of the
+  cheap wrong valleys described below.
+- **A sudden drop.** At some point the pressure peak appears, and the loss
+  falls by more than a factor of ten in a few thousand epochs. When this
+  happens depends on the seed.
+- **A slow tail.** After the drop, the loss keeps going down, but slowly:
+  many more epochs give only a small gain.
+
+So the number of epochs must be large enough to get past the drop for every
+seed. After that, extra epochs cost a lot of time for little gain.
+
 
 Why it is so hard
 -----------------

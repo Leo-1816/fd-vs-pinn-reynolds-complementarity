@@ -49,6 +49,24 @@ did not beat it, neither in solution time nor in accuracy.
 :cite:t:`mcgreivy2024weak` warn that many papers claiming that machine learning
 beats classical solvers compare against weak classical methods.
 
+A second learning rate
+----------------------
+
+With one fixed learning rate, the loss of the starved case keeps jumping up
+during training (:ref:`sec-pinn-starved`). We test a smaller learning rate for
+the last epochs (values in the figure titles). The training is the same as
+before until the change.
+
+.. plot:: ../figures/starved_pinn_multiple_lr_loss_vs_epochs.py
+
+.. plot:: ../figures/starved_pinn_multiple_lr_error_vs_epochs.py
+
+After the change, the loss no longer jumps and stays almost flat. The errors
+also stop jumping, but they do not get much smaller: the error on
+:math:`\theta` goes down slowly, the errors on :math:`P` and :math:`W` go up a
+little. The final error on :math:`W` is of the same size as with one learning
+rate.
+
 What about 2D or a time-dependent problem?
 ------------------------------------------
 

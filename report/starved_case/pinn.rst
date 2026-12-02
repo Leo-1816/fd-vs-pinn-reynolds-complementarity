@@ -123,7 +123,7 @@ The curves have three phases:
   falls by more than a factor of ten in a few thousand epochs. When this
   happens depends on the seed.
 - **A slow tail.** After the drop, the loss keeps going down, but slowly:
-  many more epochs give only a small gain.
+  many more epochs give only a small gain in the loss.
 
 So the number of epochs must be large enough to get past the drop for every
 seed. After that, extra epochs cost a lot of time for little gain in the loss.
@@ -154,6 +154,10 @@ After the drop, they stay at about the same level, while the loss keeps going
 down slowly. The sharp dips in the error on :math:`W` are not good moments
 of training: the computed load passes from below the exact value to above it,
 so the difference crosses zero for a short time.
+
+So the error confirms the choice made from the loss: the training must get past
+the drop for every seed. With this fixed learning rate, more epochs after that
+do not make the PINN more accurate.
 
 
 Why it is so hard

@@ -141,10 +141,12 @@ def plot_starved_comparison(
     return figure
 
 
-def plot_loss_vs_epochs(loss_histories, seeds, title: str) -> plt.Figure:
+def plot_loss_vs_epochs(loss_histories, seeds, title: str,
+                        lr_switch_epoch: int | None = None) -> plt.Figure:
     """Loss at each epoch vs epoch (log scale), one colour per seed.
 
     loss_histories: array of shape (n_seeds, n_epochs).
+    lr_switch_epoch: if given, a dashed vertical line where the learning rate changes.
     """
     figure, axes = plt.subplots(figsize=(7, 4))
     for loss, seed, color in zip(loss_histories, seeds, SEED_COLORS):
@@ -155,6 +157,8 @@ def plot_loss_vs_epochs(loss_histories, seeds, title: str) -> plt.Figure:
     axes.set_xlabel("epoch (after the warm start)")
     axes.set_ylabel("loss")
     axes.set_title(title, loc="left")
+    if lr_switch_epoch is not None:
+        _mark_lr_switch(axes, lr_switch_epoch)
     axes.legend(frameon=False, fontsize="small")
     style_axes(axes)
     figure.tight_layout()
@@ -162,12 +166,13 @@ def plot_loss_vs_epochs(loss_histories, seeds, title: str) -> plt.Figure:
 
 
 def plot_errors_vs_epochs(epochs, error_P, error_theta, error_W, seeds, n_epochs: int,
-                          title: str) -> plt.Figure:
+                          title: str, lr_switch_epoch: int | None = None) -> plt.Figure:
     """Errors against the analytical solution vs epoch (log scale), one colour per
     seed, three panels on top of each other: P, θ (away from Xa), W.
 
     epochs: shape (n_checks,). error_P, error_theta, error_W: shape (n_seeds, n_checks).
     n_epochs: length of the training, so that the x axis matches the loss figure.
+    lr_switch_epoch: if given, a dashed vertical line where the learning rate changes.
     """
     figure, all_axes = plt.subplots(3, 1, figsize=(7, 7.4), sharex=True)
     panels = [
@@ -180,6 +185,8 @@ def plot_errors_vs_epochs(epochs, error_P, error_theta, error_W, seeds, n_epochs
             axes.plot(epochs, error, color=color, linewidth=1.0, label=f"seed {seed}")
         axes.set_yscale("log")
         axes.set_ylabel(label)
+        if lr_switch_epoch is not None:
+            _mark_lr_switch(axes, lr_switch_epoch)
         style_axes(axes)
     all_axes[-1].set_xlim(0, n_epochs)
     all_axes[-1].set_xlabel("epoch (after the warm start)")
@@ -187,6 +194,12 @@ def plot_errors_vs_epochs(epochs, error_P, error_theta, error_W, seeds, n_epochs
     all_axes[0].legend(frameon=False, fontsize="small")
     figure.tight_layout()
     return figure
+
+
+def _mark_lr_switch(axes: plt.Axes, epoch: int) -> None:
+    """Dashed grey vertical line at the epoch where the learning rate changes."""
+    axes.axvline(epoch, color=COLOR_TEXT_SECONDARY, linestyle="--", linewidth=0.8,
+                 label="learning rate change")
 
 
 def plot_timing(fd_solve: float, epoch_total: float, pinn_training: float, n_epochs: int,

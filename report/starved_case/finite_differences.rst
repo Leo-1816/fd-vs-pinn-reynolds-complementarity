@@ -56,6 +56,36 @@ fraction.
 
    In the HDR, the whole solver fits in about forty lines of Matlab.
 
+One equation, two behaviours
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+How can a single equation per point describe two very different zones? Write
+the Reynolds equation :eq:`eq-reynolds-theta` with both terms:
+
+.. math::
+
+   \frac{\mathrm{d}}{\mathrm{d}X}\left(H^3 \frac{\mathrm{d}P}{\mathrm{d}X}\right)
+   - \frac{\mathrm{d}}{\mathrm{d}X}\big((1 - \theta) H\big) = 0 .
+
+At every point, one of the two unknowns is zero, so the equation changes
+by itself:
+
+- **in the full film** (:math:`\theta = 0`), it is the usual Reynolds equation
+  for the pressure: :math:`\mathrm{d}/\mathrm{d}X(H^3\,\mathrm{d}P/\mathrm{d}X) = \mathrm{d}H/\mathrm{d}X`;
+- **in a cavitated zone** (:math:`P = 0`), only
+  :math:`\mathrm{d}/\mathrm{d}X\big((1-\theta)H\big) = 0` is left. So the
+  amount of oil :math:`(1-\theta)H` stays constant: the oil is simply carried
+  along. At the inlet this amount is :math:`H_{\text{oil}}`, so
+  :math:`\theta = 1 - H_{\text{oil}}/H`, which is the analytical solution.
+
+We never tell the solver where the zones are: the sign of :math:`u` chooses
+the right equation at each point.
+
+The equation is written as "the derivative of something is zero". This
+something is the oil flow rate, so the flow rate is the same everywhere, even
+across the meniscus where :math:`\theta` jumps. This is why the conservative
+form gets the jump right, without any special treatment.
+
 The discretisation
 ------------------
 
@@ -97,17 +127,49 @@ when the residual is tiny.
 .. literalinclude:: /../src/fd/reynolds_1d_starved.py
    :pyobject: newton_solve
 
-Two practical choices
----------------------
+Why Newton needs only a few steps
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-- **The first guess**: no pressure anywhere, and the oil simply carried along
-  (:math:`\theta = 1 - H_{\text{oil}}/H`). If we start with a positive pressure
-  everywhere instead, Newton finds a wrong solution, where the meniscus sticks
-  to the inlet.
-- **Grid refinement** :cite:p:`biboulet2020hdr`: we first solve on a coarse
-  grid, then use the result as the first guess on a grid twice as fine, and so
-  on. On each level, the boundaries only move a little, so Newton needs only a
-  few steps.
+Suppose we already know which points are in the full film and which are
+cavitated. Then :math:`P = u` or :math:`P = 0`, and :math:`\theta = -u` or
+:math:`\theta = 0`: everything is **linear** in :math:`u`. For a linear
+equation, Newton gives the exact answer in one step.
+
+So Newton is really only searching for the right zones. At each step, some
+points change sign (full film becomes cavitated, or the other way round), and
+the matrix :math:`J` is updated. When no point changes sign any more, the next
+step lands exactly on the solution and the residual drops to rounding
+error (about :math:`10^{-14}`).
+
+The first guess
+---------------
+
+We start with no pressure anywhere, and the oil simply carried along:
+:math:`u = -(1 - H_{\text{oil}}/H)`. Near the centre of the contact, the gap is
+thinner than the oil layer (:math:`H < H_{\text{oil}}`), so this :math:`u` is
+positive there. The first guess therefore already puts a full film where the
+oil does not fit, which is close to the right answer. If we start with a
+positive pressure everywhere instead, Newton finds a wrong solution, where the
+meniscus sticks to the inlet.
+
+Grid refinement
+---------------
+
+We follow :cite:t:`biboulet2020hdr`. Newton works well when only a few points change sign. On a fine grid with a
+poor first guess, hundreds of points may switch at once, and Newton can jump
+back and forth without converging. So we do it in stages:
+
+1. solve on a coarse grid (41 points), where switching is cheap;
+2. interpolate this solution onto a grid twice as fine;
+3. solve again on the fine grid, starting from the interpolated solution;
+4. repeat until the final grid is reached (81, 161, 321, 641 points, …).
+
+On each new grid, the boundaries :math:`X_a` and :math:`X_b` are already
+almost in the right place: they move by about one grid cell. Only the few
+points near them change sign, so Newton needs only a few steps per level.
+
+.. literalinclude:: /../src/fd/reynolds_1d_starved.py
+   :pyobject: solve
 
 Validation
 ----------

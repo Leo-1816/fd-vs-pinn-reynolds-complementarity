@@ -43,6 +43,18 @@ flow rate so oil cannot leak. Each could save a factor of a few, maybe ten.
 Even together, they would not bring the training down to the time of one
 finite-difference solve, and the PINN would very likely stay less accurate.
 
+**The comparison is not even.** The finite-difference solver is a tool made
+for this one problem: it uses what we know about it (the combined unknown,
+Newton's method). A PINN is a general method that only sees the equations
+through its loss. We cannot expect it to beat a tool designed for exactly this
+case. The computer also helps the finite differences. They run on the
+processor (CPU), and the processor of this computer (Apple M3) is fast for
+this kind of work. PINNs are usually trained on a graphics card (GPU). This
+computer has no separate graphics card, only a small GPU inside the chip, and
+PyTorch cannot use it in double precision (float64), which we use. For our
+small network a GPU would not change much (see above), but on bigger problems
+this matters.
+
 This agrees with the literature. :cite:t:`grossmann2023pinnfem` compared PINNs
 and the finite element method on several equations and found that the PINNs
 did not beat it, neither in solution time nor in accuracy.

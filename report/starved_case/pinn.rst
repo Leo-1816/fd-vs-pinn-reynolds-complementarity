@@ -126,7 +126,34 @@ The curves have three phases:
   many more epochs give only a small gain.
 
 So the number of epochs must be large enough to get past the drop for every
-seed. After that, extra epochs cost a lot of time for little gain.
+seed. After that, extra epochs cost a lot of time for little gain in the loss.
+
+**The loss is not the error.** The loss only says how well the equations hold
+at the collocation points. It does not say how close the PINN is to the true
+solution. Two examples show why:
+
+- The Reynolds equation and the Fischer-Burmeister condition hold for *every*
+  amount of oil :math:`H_{oil}`. Only the inlet term, at a single point, picks
+  our value. So a network can satisfy the physics almost perfectly for a
+  slightly wrong amount of oil, and the loss barely sees it.
+- The loss is a mean over all points. An error in a thin region, such as near
+  the meniscus, adds almost nothing to it.
+
+The finite differences show the same thing: Newton's method makes the residual
+of the discrete equations almost zero on any grid, but the error against the
+analytical solution still depends on the grid. So, for the same three seeds, we
+also measure the error against the analytical solution during training, on a
+fine grid that is not used for training. The error on :math:`\theta` leaves out
+the points close to :math:`X_a`: there the exact :math:`\theta` jumps, a smooth
+network cannot follow, and the largest error would only measure that one spot.
+
+.. plot:: ../figures/starved_pinn_error_vs_epochs.py
+
+The errors drop at the same time as the loss, when the pressure peak appears.
+After the drop, they stay at about the same level, while the loss keeps going
+down slowly. The sharp dips in the error on :math:`W` are not good moments
+of training: the computed load passes from below the exact value to above it,
+so the difference crosses zero for a short time.
 
 
 Why it is so hard

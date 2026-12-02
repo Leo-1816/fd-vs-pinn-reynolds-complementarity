@@ -52,6 +52,9 @@ INLET_WEIGHT = 10.0
 SQRT_EPSILON = 1e-20
 LEARNING_RATE = 1e-3
 N_EPOCHS = 25000   # past the loss drop for seeds 0-2 (figure loss vs epochs), with a margin
+ERROR_CHECK_EVERY = 250   # epochs between two error checks (100 checks, cheap)
+N_CHECK_POINTS = 2001     # fine grid for the error, NOT the collocation points
+MENISCUS_MARGIN = 0.1     # error on θ ignores |X − Xa| < this (θ jumps at Xa)
 # Saved PINN results (3 seeds), made by experiments/run_starved_pinn_seeds.py
 SAVED_RESULTS = Path(__file__).resolve().parents[2] / "results" / "starved_pinn_seeds.npz"
 
@@ -163,17 +166,60 @@ def warm_start(network: nn.Module, X: SamplePoints, n_epochs: int = 2000) -> Non
 
 
 # ---------------------------------------------------------------------------
-# 6. The training loop
+# 6. The error against the analytical solution (measurement only)
 # ---------------------------------------------------------------------------
-def train(network: nn.Module, X: SamplePoints, n_epochs: int = N_EPOCHS) -> list[float]:
+@dataclass
+class ErrorHistory:
+    """Errors against the analytical solution during training, one value per check.
+
+    error_P: max |P − P_exact|.
+    error_theta: max |θ − θ_exact|, without the points near the meniscus Xa.
+        Reason: the exact θ jumps there (≈ 0.33 to 0) and the smooth network
+        cannot jump, so the max would only measure that one spot.
+    error_W: |W − W_exact| / W_exact, with W = integral of P (trapezoid rule).
+    """
+    epochs: list[int]
+    error_P: list[float]
+    error_theta: list[float]
+    error_W: list[float]
+
+
+def errors_against_exact(network: nn.Module, X_check: np.ndarray,
+                         exact: analytical.AnalyticalSolution1D) -> tuple[float, float, float]:
+    """(error on P, error on θ away from Xa, relative error on W) on the grid X_check.
+    exact must be the analytical solution on the same grid."""
+    with torch.no_grad():
+        P, theta = network(torch.as_tensor(X_check, dtype=DTYPE).reshape(-1, 1))
+    P, theta = P.numpy().ravel(), theta.numpy().ravel()
+    away_from_meniscus = np.abs(X_check - exact.Xa) > MENISCUS_MARGIN
+    error_P = float(np.max(np.abs(P - exact.P)))
+    error_theta = float(np.max(np.abs(theta - exact.theta)[away_from_meniscus]))
+    error_W = float(abs(np.trapezoid(P, X_check) - exact.W) / exact.W)
+    return error_P, error_theta, error_W
+
+
+# ---------------------------------------------------------------------------
+# 7. The training loop
+# ---------------------------------------------------------------------------
+def train(network: nn.Module, X: SamplePoints, n_epochs: int = N_EPOCHS,
+          X_check: np.ndarray | None = None,
+          exact: analytical.AnalyticalSolution1D | None = None,
+          ) -> tuple[list[float], ErrorHistory]:
     """Minimises pinn_loss with Adam at the fixed rate LEARNING_RATE, for
-    n_epochs epochs. Prints the loss every 5000 epochs. Returns the loss history.
+    n_epochs epochs. Prints the loss every 5000 epochs.
+    Returns (loss history, error history).
 
     At the end, the network gets back the weights with the LOWEST loss seen during
     training, not the last ones: with a fixed rate, Adam makes the loss jump up now
     and then, and the last epoch could be one of these jumps.
+
+    If X_check and exact (analytical solution on X_check) are given, the errors
+    are measured every ERROR_CHECK_EVERY epochs; otherwise the error history
+    stays empty (e.g. a case with no analytical solution). This is measurement
+    only: it does not change the training or the choice of the best weights.
     """
     loss_history = []
+    error_history = ErrorHistory(epochs=[], error_P=[], error_theta=[], error_W=[])
     optimizer = torch.optim.Adam(network.parameters(), lr=LEARNING_RATE)
     best_loss = float("inf")
     best_weights = copy.deepcopy(network.state_dict())
@@ -181,28 +227,37 @@ def train(network: nn.Module, X: SamplePoints, n_epochs: int = N_EPOCHS) -> list
         optimizer.zero_grad()
         loss = pinn_loss(network, X)
         loss.backward()
-        # This loss belongs to the weights BEFORE the step: save them now if they are the best.
+        # This loss belongs to the weights BEFORE the step: we save them now if they are the best.
         if loss.item() < best_loss:
             best_loss = loss.item()
             best_weights = copy.deepcopy(network.state_dict())
+        # Same weights as this loss (before the step).
+        if exact is not None and epoch % ERROR_CHECK_EVERY == 0:
+            error_P, error_theta, error_W = errors_against_exact(network, X_check, exact)
+            error_history.epochs.append(epoch)
+            error_history.error_P.append(error_P)
+            error_history.error_theta.append(error_theta)
+            error_history.error_W.append(error_W)
         optimizer.step()
         loss_history.append(loss.item())
         if epoch % 5000 == 0:
             print(f"Epoch {epoch}, loss = {loss.item():.3e}, best so far = {best_loss:.3e}")
     network.load_state_dict(best_weights)
-    return loss_history
+    return loss_history, error_history
 
 
 # ---------------------------------------------------------------------------
-# 7. The check
+# 8. The check
 # ---------------------------------------------------------------------------
 @dataclass
 class SeedResult:
     """Result of one training run: P and θ on the output grid (numpy, shape (n,)),
-    and the loss after each training epoch (shape (N_EPOCHS,), warm start not included)."""
+    the loss after each training epoch (shape (N_EPOCHS,), warm start not included),
+    and the errors against the analytical solution every ERROR_CHECK_EVERY epochs."""
     P: np.ndarray
     theta: np.ndarray
     loss_history: np.ndarray
+    error_history: ErrorHistory
 
 
 def solve_for_seed(seed: int, X_grid: np.ndarray) -> SeedResult:
@@ -215,11 +270,13 @@ def solve_for_seed(seed: int, X_grid: np.ndarray) -> SeedResult:
     network = PressureAndVoidFractionNetwork()
     X_collocation = make_sample_points(n_points=400)
     warm_start(network, X_collocation)
-    loss_history = train(network, X_collocation)
+    X_check = np.linspace(X_IN, X_OUT, N_CHECK_POINTS)
+    loss_history, error_history = train(network, X_collocation, X_check=X_check,
+                                        exact=analytical.solve(H_OIL, X_check))
     with torch.no_grad():
         P, theta = network(torch.as_tensor(X_grid, dtype=DTYPE).reshape(-1, 1))
     return SeedResult(P=P.numpy().ravel(), theta=theta.numpy().ravel(),
-                      loss_history=np.array(loss_history))
+                      loss_history=np.array(loss_history), error_history=error_history)
 
 
 def solve_for_seeds(seeds: list[int], X_grid: np.ndarray) -> list[SeedResult]:
@@ -242,16 +299,12 @@ def main() -> None:
     warm_start(network, X_collocation)
     train(network, X_collocation)
 
-    X_test = np.linspace(X_IN, X_OUT, 2001)
-    exact = analytical.solve(H_OIL, X_test)
-    with torch.no_grad():
-        P, theta = network(torch.as_tensor(X_test, dtype=DTYPE).reshape(-1, 1))
-    P, theta = P.numpy().ravel(), theta.numpy().ravel()
-    away_from_meniscus = np.abs(X_test - exact.Xa) > 0.1
-    print(f"Max error on P: {np.max(np.abs(P - exact.P)):.3e}  (P max = {exact.P.max():.3f})")
-    print(f"Max error on θ away from Xa: "
-          f"{np.max(np.abs(theta - exact.theta)[away_from_meniscus]):.3e}")
-    print(f"W PINN = {np.trapezoid(P, X_test):.4f}, W exact = {exact.W:.4f}")
+    X_check = np.linspace(X_IN, X_OUT, N_CHECK_POINTS)
+    exact = analytical.solve(H_OIL, X_check)
+    error_P, error_theta, error_W = errors_against_exact(network, X_check, exact)
+    print(f"Max error on P: {error_P:.3e}  (P max = {exact.P.max():.3f})")
+    print(f"Max error on θ away from Xa: {error_theta:.3e}")
+    print(f"Relative error on W: {error_W:.1%}  (W exact = {exact.W:.4f})")
 
 
 if __name__ == "__main__":

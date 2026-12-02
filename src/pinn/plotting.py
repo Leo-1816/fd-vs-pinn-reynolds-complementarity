@@ -161,6 +161,34 @@ def plot_loss_vs_epochs(loss_histories, seeds, title: str) -> plt.Figure:
     return figure
 
 
+def plot_errors_vs_epochs(epochs, error_P, error_theta, error_W, seeds, n_epochs: int,
+                          title: str) -> plt.Figure:
+    """Errors against the analytical solution vs epoch (log scale), one colour per
+    seed, three panels on top of each other: P, θ (away from Xa), W.
+
+    epochs: shape (n_checks,). error_P, error_theta, error_W: shape (n_seeds, n_checks).
+    n_epochs: length of the training, so that the x axis matches the loss figure.
+    """
+    figure, all_axes = plt.subplots(3, 1, figsize=(7, 7.4), sharex=True)
+    panels = [
+        (error_P, "max error on P"),
+        (error_theta, "max error on θ\n(away from $X_a$)"),
+        (100 * np.asarray(error_W), "error on W (%)"),
+    ]
+    for axes, (errors, label) in zip(all_axes, panels):
+        for error, seed, color in zip(errors, seeds, SEED_COLORS):
+            axes.plot(epochs, error, color=color, linewidth=1.0, label=f"seed {seed}")
+        axes.set_yscale("log")
+        axes.set_ylabel(label)
+        style_axes(axes)
+    all_axes[-1].set_xlim(0, n_epochs)
+    all_axes[-1].set_xlabel("epoch (after the warm start)")
+    all_axes[0].set_title(title, loc="left")
+    all_axes[0].legend(frameon=False, fontsize="small")
+    figure.tight_layout()
+    return figure
+
+
 def plot_timing(fd_solve: float, epoch_total: float, pinn_training: float, n_epochs: int,
                 epoch_forward: float, epoch_derivatives: float,
                 epoch_backward_and_step: float) -> plt.Figure:

@@ -240,3 +240,53 @@ def plot_timing(fd_solve: float, epoch_total: float, pinn_training: float, n_epo
 
 def _format_seconds(seconds: float) -> str:
     return f"{1e3 * seconds:.1f} ms" if seconds < 1.0 else f"{seconds:.0f} s"
+
+
+def plot_2d_starved_solution(X, Z, P, theta, flow_rate, expected_flow_rate: float,
+                             title: str) -> plt.Figure:
+    """2D starved case. Top: maps of P and θ over the plane (X, Z). Black line
+    on the P map: P = 1 % of P max. Black line on the θ map: θ = 0.01 (inside:
+    full film). Bottom left: cut along the centre line Z = 0 (P on the left
+    axis, θ on the right axis). Bottom right: flow rate Q(X) summed over Z,
+    against its expected constant value.
+
+    X: shape (n_x,), Z: shape (n_z,), P and θ: shape (n_x, n_z), flow_rate: shape (n_x,).
+    """
+    figure, axes = plt.subplots(2, 2, figsize=(10, 7))
+    (axes_P, axes_theta), (axes_cut, axes_Q) = axes
+    for ax, field, label, colormap, contour_field, level, contour_label in (
+        (axes_P, P, "P", "viridis", P, 0.01 * P.max(), "black line: P = 1 % of P max"),
+        (axes_theta, theta, "θ (void fraction)", "cividis", theta, 0.01, "black line: θ = 0.01"),
+    ):
+        image = ax.pcolormesh(X, Z, field.T, shading="auto", cmap=colormap)
+        ax.contour(X, Z, contour_field.T, levels=[level], colors="black", linewidths=1)
+        figure.colorbar(image, ax=ax, label=label)
+        ax.set_xlabel("X")
+        ax.set_ylabel("Z")
+        ax.set_aspect("equal")
+        ax.set_title(f"{label}  ({contour_label})", loc="left", fontsize="medium")
+
+    centre = int(np.argmin(np.abs(Z)))
+    axes_cut.plot(X, P[:, centre], color=COLOR_EXACT)
+    axes_cut.set_ylabel("P", color=COLOR_EXACT)
+    axes_cut.set_xlabel("X")
+    axes_cut.set_title("Centre line Z = 0", loc="left")
+    style_axes(axes_cut)
+    axes_cut_theta = axes_cut.twinx()
+    axes_cut_theta.plot(X, theta[:, centre], color=COLOR_NETWORK)
+    axes_cut_theta.set_ylabel("θ", color=COLOR_NETWORK)
+    axes_cut_theta.spines["top"].set_visible(False)
+    axes_cut_theta.tick_params(colors=COLOR_TEXT_SECONDARY)
+
+    axes_Q.plot(X, flow_rate, color=COLOR_NETWORK, label="PINN")
+    axes_Q.axhline(expected_flow_rate, color=COLOR_TEXT_SECONDARY, linestyle="--",
+                   label=f"expected = {expected_flow_rate:.3f}")
+    axes_Q.set_xlabel("X")
+    axes_Q.set_ylabel("Q(X)")
+    axes_Q.set_title("Flow rate summed over Z", loc="left")
+    axes_Q.legend(frameon=False, fontsize="small")
+    style_axes(axes_Q)
+
+    figure.suptitle(title, x=0.01, ha="left")
+    figure.tight_layout()
+    return figure

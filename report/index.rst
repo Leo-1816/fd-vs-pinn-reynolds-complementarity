@@ -84,4 +84,5 @@ The steps
    cas_noye/index
    starved_case/index
    discussion/index
+   starved_2d/index
    bibliographie
